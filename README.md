@@ -13,6 +13,10 @@ SecLock is a Python GitHub App that reviews pull request changes for exposed cre
 
 Redelivering PR #2's opening webhook returned `202` with `{"status":"duplicate"}`. The PR still showed one bot report and one Check Run. A title-only edit returned `204`.
 
+### Flagged pull request
+
+![SecLock Check Run for PR #1 showing one potential high-entropy token, two CVEs, and one call each to eval() and exec()](docs/screenshots/seclock-findings.png)
+
 ## How a scan works
 
 ```mermaid
