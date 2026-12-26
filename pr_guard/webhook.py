@@ -7,6 +7,7 @@ import sqlite3
 from pathlib import Path
 from uuid import UUID
 
+from .logging_config import JsonFormatter
 from .models import PR_ACTIONS, ScanJob
 from .queue import JobQueue
 
@@ -26,17 +27,37 @@ class Webhook:
                 if message["type"] == "lifespan.shutdown":
                     await send({"type": "lifespan.shutdown.complete"})
                     return
+
                 try:
                     await asyncio.to_thread(self.queue.initialize)
                 except sqlite3.Error:
-                    await send({"type": "lifespan.startup.failed", "message": "Queue unavailable"})
+                    LOG.error(
+                        "Queue initialization failed",
+                        extra={
+                            "event": "webhook_startup_failed",
+                            "reason": "queue_unavailable",
+                        },
+                    )
+                    await send({
+                        "type": "lifespan.startup.failed",
+                        "message": "Queue unavailable",
+                    })
                     return
+
+                LOG.info("Webhook ready", extra={"event": "webhook_ready"})
                 await send({"type": "lifespan.startup.complete"})
 
         if scope["type"] != "http":
             raise RuntimeError("Only HTTP and ASGI lifespan are supported")
 
         status, result = await self.handle(scope, receive)
+
+        if scope["path"] == "/webhooks/github" and 400 <= status < 500:
+            LOG.warning(
+                "Webhook request rejected",
+                extra={"event": "webhook_rejected", "reason": result},
+            )
+
         body = json.dumps({"status": result}).encode() if status != 204 else b""
         headers = [(b"content-type", b"application/json")] if body else []
 
@@ -109,12 +130,36 @@ class Webhook:
         try:
             queued = await asyncio.to_thread(self.queue.enqueue, job)
         except sqlite3.Error:
-            LOG.error("Could not persist delivery %s", delivery)
+            LOG.error(
+                "Could not persist delivery",
+                extra={
+                    "event": "webhook_queue_failed",
+                    "delivery": delivery,
+                    "reason": "queue_unavailable",
+                },
+            )
             return 503, "queue_unavailable"
-        return 202, "queued" if queued else "duplicate"
+
+        outcome = "queued" if queued else "duplicate"
+        LOG.info(
+            "Webhook delivery processed",
+            extra={
+                "event": "webhook_delivery",
+                "delivery": delivery,
+                "outcome": outcome,
+            },
+        )
+        return 202, outcome
 
 
 def create_app() -> Webhook:
+    handler = logging.StreamHandler()
+    handler.setFormatter(JsonFormatter())
+    LOG.handlers.clear()
+    LOG.addHandler(handler)
+    LOG.setLevel(logging.INFO)
+    LOG.propagate = False
+
     secret = os.environ.get("GITHUB_WEBHOOK_SECRET", "").encode()
     if not secret:
         raise RuntimeError("GITHUB_WEBHOOK_SECRET is required")
