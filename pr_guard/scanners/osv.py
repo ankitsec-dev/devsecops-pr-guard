@@ -30,27 +30,51 @@ class OsvClient:
         self.session = session
 
     def _json(self, method: str, path: str, deadline: float, payload: dict | None = None):
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            raise OsvError
-        try:
-            with self.session.request(
-                method, OSV_API + path, json=payload, timeout=(min(3, remaining), min(12, remaining)),
-                stream=True, allow_redirects=False,
-            ) as response:
-                if response.status_code != 200:
-                    raise OsvError
-                body = bytearray()
-                for chunk in response.iter_content(chunk_size=16384):
-                    if len(body) + len(chunk) > RESPONSE_LIMIT or time.monotonic() > deadline:
+        for attempt in range(3):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise OsvError
+
+            delay = 2 ** attempt
+            try:
+                with self.session.request(
+                    method, OSV_API + path, json=payload,
+                    timeout=(min(3, remaining), min(12, remaining)),
+                    stream=True, allow_redirects=False,
+                ) as response:
+                    if response.status_code == 200:
+                        body = bytearray()
+                        for chunk in response.iter_content(chunk_size=16384):
+                            if len(body) + len(chunk) > RESPONSE_LIMIT or time.monotonic() >= deadline:
+                                raise OsvError
+                            body.extend(chunk)
+                        document = json.loads(body)
+                        if not isinstance(document, dict) or time.monotonic() >= deadline:
+                            raise OsvError
+                        return document
+
+                    if response.status_code not in {408, 429, 500, 502, 503, 504}:
                         raise OsvError
-                    body.extend(chunk)
-                document = json.loads(body)
-                if not isinstance(document, dict):
-                    raise OsvError
-                return document
-        except (requests.RequestException, ValueError, RecursionError):
-            raise OsvError from None
+
+                    retry_after = response.headers.get("Retry-After", "").strip()
+                    if retry_after:
+                        # Stop if the server's requested wait cannot be interpreted safely.
+                        if not retry_after.isascii() or not retry_after.isdecimal():
+                            raise OsvError
+                        delay = max(delay, int(retry_after))
+
+            except requests.exceptions.SSLError:
+                raise OsvError from None
+            except (requests.Timeout, requests.ConnectionError, requests.exceptions.ChunkedEncodingError):
+                pass
+            except (requests.RequestException, ValueError, RecursionError):
+                raise OsvError from None
+
+            if attempt == 2 or delay >= deadline - time.monotonic():
+                raise OsvError
+            time.sleep(delay)
+
+        raise OsvError
 
     def query(self, packages: list[Package]) -> tuple[dict[str, set[Package]], bool]:
         deadline = time.monotonic() + 35
