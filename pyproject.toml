@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "devsecops-pr-guard"
+version = "0.2.0"
+description = "GitHub PR scanning for secrets, OSV advisories, and risky Python calls"
+requires-python = ">=3.11"
+dependencies = [
+    "cryptography>=44,<51",
+    "requests>=2.32.4,<3",
+    "uvicorn>=0.34,<1",
+]
+
+[project.optional-dependencies]
+test = ["asgiref>=3.8,<4"]
+
+[project.scripts]
+pr-guard-worker = "pr_guard.worker:main"
+
+[tool.setuptools.packages.find]
+include = ["pr_guard*"]
