@@ -1,0 +1,60 @@
+name: SecLock CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    name: Python ${{ matrix.python-version }} checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.14"]
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Install project and test dependencies
+        run: python -m pip install -e ".[test]"
+
+      - name: Check formatting
+        run: python -m ruff format --check pr_guard tests
+
+      - name: Run lint checks
+        run: python -m ruff check pr_guard tests
+
+      - name: Run tests
+        run: python -m pytest -q
+
+  docker:
+    name: Docker build and queue smoke test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Build SecLock image
+        run: docker build -t seclock:ci .
+
+      - name: Verify the worker can initialize SQLite
+        run: docker run --rm --network none seclock:ci python -m pr_guard.worker status
