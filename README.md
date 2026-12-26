@@ -16,7 +16,7 @@ Redelivering PR #2's opening webhook returned `202` with `{"status":"duplicate"}
 ## How a scan works
 
 ```mermaid
-flowchart LR
+flowchart TD
     GH[GitHub App] -->|Signed PR webhook| T[ngrok HTTPS tunnel]
     T -->|127.0.0.1:8001| W[ASGI webhook]
     W -->|Commit job metadata| Q[(SQLite on /data)]
