@@ -1,5 +1,6 @@
 import base64
 import json
+import os
 import re
 import time
 from dataclasses import dataclass
@@ -45,7 +46,25 @@ class AppCredentials:
     def load(cls, app_id: str, bot_login: str, key_path: str) -> "AppCredentials":
         if not app_id.isascii() or not app_id.isdecimal() or not BOT_LOGIN.fullmatch(bot_login):
             raise ValueError("Set GITHUB_APP_ID and GITHUB_APP_BOT_LOGIN")
-        key = serialization.load_pem_private_key(Path(key_path).read_bytes(), password=None)
+
+        inline_key = os.environ.get("GITHUB_APP_PRIVATE_KEY", "").strip()
+        if inline_key:
+            # Support both multiline PEM and literal newline escapes.
+            pem = inline_key.replace("\\n", "\n").encode("utf-8")
+            source = "GITHUB_APP_PRIVATE_KEY"
+        elif key_path.strip():
+            source = "GITHUB_APP_PRIVATE_KEY_FILE"
+            try:
+                pem = Path(key_path).read_bytes()
+            except OSError:
+                raise ValueError(f"Could not read the key file specified by {source}") from None
+        else:
+            raise ValueError("Set GITHUB_APP_PRIVATE_KEY or GITHUB_APP_PRIVATE_KEY_FILE")
+
+        try:
+            key = serialization.load_pem_private_key(pem, password=None)
+        except (ValueError, TypeError):
+            raise ValueError(f"Expected an unencrypted PEM private key in {source}") from None
         if not isinstance(key, rsa.RSAPrivateKey) or key.key_size < 2048:
             raise ValueError("Expected a GitHub App RSA private key of at least 2048 bits")
         return cls(app_id, bot_login, key)
