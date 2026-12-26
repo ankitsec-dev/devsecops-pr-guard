@@ -1,0 +1,46 @@
+services:
+  webhook:
+    build: .
+    image: seclock:0.2.0
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8001:8000"
+    environment:
+      GITHUB_WEBHOOK_SECRET: "${GITHUB_WEBHOOK_SECRET:?Set GITHUB_WEBHOOK_SECRET in .env}"
+      PR_GUARD_DB: /data/pr-guard.sqlite3
+    volumes:
+      - queue-data:/data
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3).close()"
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  worker:
+    image: seclock:0.2.0
+    command: ["python", "-m", "pr_guard.worker"]
+    restart: unless-stopped
+    depends_on:
+      webhook:
+        condition: service_healthy
+    environment:
+      GITHUB_APP_ID: "${GITHUB_APP_ID:?Set GITHUB_APP_ID in .env}"
+      GITHUB_APP_BOT_LOGIN: "${GITHUB_APP_BOT_LOGIN:?Set GITHUB_APP_BOT_LOGIN in .env}"
+      GITHUB_APP_PRIVATE_KEY_FILE: /run/secrets/github_app.pem
+      PR_GUARD_DB: /data/pr-guard.sqlite3
+    volumes:
+      - queue-data:/data
+      - type: bind
+        source: "${GITHUB_APP_PRIVATE_KEY_FILE:?Set GITHUB_APP_PRIVATE_KEY_FILE in .env}"
+        target: /run/secrets/github_app.pem
+        read_only: true
+        bind:
+          create_host_path: false
+
+volumes:
+  queue-data:
