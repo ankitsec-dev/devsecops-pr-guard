@@ -78,6 +78,30 @@ class WebhookTests(QueueFixture, unittest.IsolatedAsyncioTestCase):
         await communicator.wait()
         return start["status"], json.loads(response["body"]) if response["body"] else None
 
+    async def health_request(self, method):
+        communicator = ApplicationCommunicator(Webhook(SECRET, self.queue), {
+            "type": "http", "method": method, "path": "/healthz", "headers": [],
+        })
+        await communicator.send_input({"type": "http.request", "body": b""})
+        start = await communicator.receive_output()
+        response = await communicator.receive_output()
+        await communicator.wait()
+        return start["status"], dict(start["headers"]), json.loads(response["body"])
+
+    async def test_healthz_accepts_unsigned_get(self):
+        status, headers, body = await self.health_request("GET")
+        self.assertEqual(status, 200)
+        self.assertEqual(headers[b"content-type"], b"application/json")
+        self.assertEqual(body, {"status": "ok"})
+        self.assertEqual(self.queue.status(), {})
+
+    async def test_healthz_rejects_post_and_advertises_get(self):
+        status, headers, body = await self.health_request("POST")
+        self.assertEqual(status, 405)
+        self.assertEqual(headers[b"allow"], b"GET")
+        self.assertEqual(body, {"status": "method_not_allowed"})
+        self.assertEqual(self.queue.status(), {})
+
     async def test_accepts_and_deduplicates_signed_delivery(self):
         self.assertEqual(await self.request(), (202, {"status": "queued"}))
         self.assertEqual(await self.request(), (202, {"status": "duplicate"}))

@@ -32,18 +32,27 @@ class Webhook:
                     await send({"type": "lifespan.startup.failed", "message": "Queue unavailable"})
                     return
                 await send({"type": "lifespan.startup.complete"})
+
         if scope["type"] != "http":
             raise RuntimeError("Only HTTP and ASGI lifespan are supported")
 
         status, result = await self.handle(scope, receive)
         body = json.dumps({"status": result}).encode() if status != 204 else b""
         headers = [(b"content-type", b"application/json")] if body else []
+
         if status == 405:
-            headers.append((b"allow", b"POST"))
+            allowed = b"GET" if scope["path"] == "/healthz" else b"POST"
+            headers.append((b"allow", allowed))
+
         await send({"type": "http.response.start", "status": status, "headers": headers})
         await send({"type": "http.response.body", "body": body})
 
     async def handle(self, scope, receive) -> tuple[int, str]:
+        if scope["path"] == "/healthz":
+            if scope["method"] != "GET":
+                return 405, "method_not_allowed"
+            return 200, "ok"
+
         if scope["path"] != "/webhooks/github":
             return 404, "not_found"
         if scope["method"] != "POST":
@@ -56,6 +65,7 @@ class Webhook:
                 if key in headers:
                     return 400, "duplicate_header"
                 headers[key] = value
+
         signature = headers.get(b"x-hub-signature-256", b"")
         if len(signature) != 71 or not signature.startswith(b"sha256="):
             return 401, "invalid_signature"
