@@ -68,7 +68,7 @@ class Worker:
             outcome = service.run(job)
         except GitHubError as error:
             if error.retryable and attempts < MAX_ATTEMPTS:
-                delay = max(30 * (2 ** previous_attempts), error.delay)
+                delay = max(30 * (2**previous_attempts), error.delay)
                 self.queue.finish(job.delivery, attempts, "pending", error.code, delay)
                 LOG.warning(
                     "Scan retry scheduled",
@@ -89,7 +89,8 @@ class Worker:
                         "reason": error.code,
                     },
                 )
-        except Exception as error:
+        # Isolate unexpected scan failures so the worker can process the next job.
+        except Exception as error:  # noqa: BLE001
             # External response bodies and scanner inputs can contain credentials.
             self.queue.finish(job.delivery, attempts, "failed", "processing_error")
             LOG.error(

@@ -33,8 +33,13 @@ class ScanJob:
         if not SHA.fullmatch(base) or not SHA.fullmatch(head):
             raise ValueError("invalid commit SHA")
         return cls(
-            delivery, positive_id(event["repository"]["id"]), repository,
-            positive_id(event["installation"]["id"]), positive_id(event["number"]), base, head,
+            delivery,
+            positive_id(event["repository"]["id"]),
+            repository,
+            positive_id(event["installation"]["id"]),
+            positive_id(event["number"]),
+            base,
+            head,
         )
 
     @property

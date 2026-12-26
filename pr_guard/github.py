@@ -72,7 +72,9 @@ class AppCredentials:
     def app_jwt(self) -> str:
         now = int(time.time())
         header = b64url(b'{"alg":"RS256","typ":"JWT"}')
-        claims = b64url(json.dumps({"iat": now - 60, "exp": now + 540, "iss": self.app_id}).encode())
+        claims = b64url(
+            json.dumps({"iat": now - 60, "exp": now + 540, "iss": self.app_id}).encode()
+        )
         signing_input = header + b"." + claims
         signature = self.private_key.sign(signing_input, padding.PKCS1v15(), hashes.SHA256())
         return (signing_input + b"." + b64url(signature)).decode("ascii")
@@ -104,8 +106,16 @@ class GitHubClient:
         self._token: str | None = None
 
     def _request(
-        self, method: str, path: str, token: str, *, payload: dict | None = None,
-        expected: int = 200, diff: bool = False, read: bool = True, raw_file: bool = False,
+        self,
+        method: str,
+        path: str,
+        token: str,
+        *,
+        payload: dict | None = None,
+        expected: int = 200,
+        diff: bool = False,
+        read: bool = True,
+        raw_file: bool = False,
     ) -> tuple[bytes, bool]:
         accept = "application/vnd.github+json"
         if diff:
@@ -122,8 +132,13 @@ class GitHubClient:
         deadline = time.monotonic() + 30
         try:
             with self.session.request(
-                method, API + path, headers=headers, json=payload, timeout=(3, 10),
-                stream=True, allow_redirects=False,
+                method,
+                API + path,
+                headers=headers,
+                json=payload,
+                timeout=(3, 10),
+                stream=True,
+                allow_redirects=False,
             ) as response:
                 check_status(response, expected, diff=diff)
                 if not read:
@@ -146,8 +161,10 @@ class GitHubClient:
     def _installation_token(self, job: ScanJob) -> str:
         if self._token is None:
             body, _ = self._request(
-                "POST", f"/app/installations/{job.installation_id}/access_tokens",
-                self.credentials.app_jwt(), expected=201,
+                "POST",
+                f"/app/installations/{job.installation_id}/access_tokens",
+                self.credentials.app_jwt(),
+                expected=201,
                 payload={
                     "repository_ids": [job.repository_id],
                     "permissions": {"pull_requests": "write", "contents": "read"},
@@ -160,8 +177,9 @@ class GitHubClient:
         return self._token
 
     def is_current(self, job: ScanJob) -> bool:
-        body, _ = self._request("GET", f"/repos/{job.repository}/pulls/{job.number}",
-                                self._installation_token(job))
+        body, _ = self._request(
+            "GET", f"/repos/{job.repository}/pulls/{job.number}", self._installation_token(job)
+        )
         pull = json.loads(body)
         return (
             pull["state"] == "open"
@@ -188,8 +206,12 @@ class GitHubClient:
         raise GitHubError("github_comment_page_limit")
 
     def fetch_diff(self, job: ScanJob) -> str:
-        body, _ = self._request("GET", f"/repos/{job.repository}/pulls/{job.number}",
-                                self._installation_token(job), diff=True)
+        body, _ = self._request(
+            "GET",
+            f"/repos/{job.repository}/pulls/{job.number}",
+            self._installation_token(job),
+            diff=True,
+        )
         # GitHub's unified diff is either empty or starts with a git file header.
         if body and not body.startswith(b"diff --git "):
             raise DiffUnavailable
@@ -201,16 +223,28 @@ class GitHubClient:
         try:
             body, _ = self._request("GET", url, self._installation_token(job), raw_file=True)
         except GitHubError as error:
-            if error.code in {"github_http_403", "github_http_404", "github_http_422",
-                              "github_file_too_large"}:
+            if error.code in {
+                "github_http_403",
+                "github_http_404",
+                "github_http_422",
+                "github_file_too_large",
+            }:
                 return None
             raise
         try:
-            encoding = detect_encoding(BytesIO(body).readline)[0] if path.endswith(".py") else "utf-8-sig"
+            encoding = (
+                detect_encoding(BytesIO(body).readline)[0] if path.endswith(".py") else "utf-8-sig"
+            )
             return body.decode(encoding)
         except (LookupError, SyntaxError, UnicodeError):
             return None
 
     def post_summary(self, job: ScanJob, payload: dict[str, str]) -> None:
-        self._request("POST", f"/repos/{job.repository}/issues/{job.number}/comments",
-                      self._installation_token(job), payload=payload, expected=201, read=False)
+        self._request(
+            "POST",
+            f"/repos/{job.repository}/issues/{job.number}/comments",
+            self._installation_token(job),
+            payload=payload,
+            expected=201,
+            read=False,
+        )

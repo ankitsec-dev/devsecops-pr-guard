@@ -38,10 +38,12 @@ class Webhook:
                             "reason": "queue_unavailable",
                         },
                     )
-                    await send({
-                        "type": "lifespan.startup.failed",
-                        "message": "Queue unavailable",
-                    })
+                    await send(
+                        {
+                            "type": "lifespan.startup.failed",
+                            "message": "Queue unavailable",
+                        }
+                    )
                     return
 
                 LOG.info("Webhook ready", extra={"event": "webhook_ready"})

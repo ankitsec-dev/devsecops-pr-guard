@@ -2,9 +2,9 @@ import unittest
 from unittest.mock import Mock, patch
 
 import requests
+from test_flow import response
 
 from pr_guard.scanners.osv import OsvClient, Package
-from test_flow import response
 
 
 class OsvRetryTests(unittest.TestCase):

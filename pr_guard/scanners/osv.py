@@ -35,17 +35,23 @@ class OsvClient:
             if remaining <= 0:
                 raise OsvError
 
-            delay = 2 ** attempt
+            delay = 2**attempt
             try:
                 with self.session.request(
-                    method, OSV_API + path, json=payload,
+                    method,
+                    OSV_API + path,
+                    json=payload,
                     timeout=(min(3, remaining), min(12, remaining)),
-                    stream=True, allow_redirects=False,
+                    stream=True,
+                    allow_redirects=False,
                 ) as response:
                     if response.status_code == 200:
                         body = bytearray()
                         for chunk in response.iter_content(chunk_size=16384):
-                            if len(body) + len(chunk) > RESPONSE_LIMIT or time.monotonic() >= deadline:
+                            if (
+                                len(body) + len(chunk) > RESPONSE_LIMIT
+                                or time.monotonic() >= deadline
+                            ):
                                 raise OsvError
                             body.extend(chunk)
                         document = json.loads(body)
@@ -65,7 +71,11 @@ class OsvClient:
 
             except requests.exceptions.SSLError:
                 raise OsvError from None
-            except (requests.Timeout, requests.ConnectionError, requests.exceptions.ChunkedEncodingError):
+            except (
+                requests.Timeout,
+                requests.ConnectionError,
+                requests.exceptions.ChunkedEncodingError,
+            ):
                 pass
             except (requests.RequestException, ValueError, RecursionError):
                 raise OsvError from None
@@ -81,19 +91,23 @@ class OsvClient:
         matches: dict[str, set[Package]] = {}
         incomplete = False
         for start in range(0, len(packages), BATCH_SIZE):
-            pending = [(package, None) for package in packages[start:start + BATCH_SIZE]]
+            pending = [(package, None) for package in packages[start : start + BATCH_SIZE]]
             for _ in range(5):
                 if not pending:
                     break
                 queries = []
                 for package, token in pending:
-                    query = {"package": {"ecosystem": package.ecosystem, "name": package.name},
-                             "version": package.version}
+                    query = {
+                        "package": {"ecosystem": package.ecosystem, "name": package.name},
+                        "version": package.version,
+                    }
                     if token is not None:
                         query["page_token"] = token
                     queries.append(query)
                 try:
-                    results = self._json("POST", "/querybatch", deadline, {"queries": queries})["results"]
+                    results = self._json("POST", "/querybatch", deadline, {"queries": queries})[
+                        "results"
+                    ]
                     if not isinstance(results, list) or len(results) != len(pending):
                         raise OsvError
                     following = []
@@ -115,7 +129,9 @@ class OsvClient:
             incomplete |= bool(pending)
         return matches, incomplete
 
-    def resolve_cves(self, matches: dict[str, set[Package]]) -> tuple[dict[str, set[Package]], bool]:
+    def resolve_cves(
+        self, matches: dict[str, set[Package]]
+    ) -> tuple[dict[str, set[Package]], bool]:
         deadline = time.monotonic() + 12
         findings = {key: set(value) for key, value in matches.items() if CVE_ID.fullmatch(key)}
         other = (key for key in sorted(matches) if not CVE_ID.fullmatch(key))
@@ -128,7 +144,9 @@ class OsvClient:
                     raise OsvError
                 if record.get("withdrawn"):
                     continue
-                cves = [value for value in aliases if isinstance(value, str) and CVE_ID.fullmatch(value)]
+                cves = [
+                    value for value in aliases if isinstance(value, str) and CVE_ID.fullmatch(value)
+                ]
             except OsvError:
                 incomplete = True
                 cves = []

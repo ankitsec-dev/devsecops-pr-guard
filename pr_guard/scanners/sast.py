@@ -17,10 +17,13 @@ def import_names(tree: ast.Module) -> dict[str, str]:
             for alias in node.names:
                 if alias.name in {"subprocess", "builtins"}:
                     names[alias.asname or alias.name] = alias.name
-        elif isinstance(node, ast.ImportFrom) and node.level == 0:
-            if node.module in {"subprocess", "builtins"}:
-                for alias in node.names:
-                    names[alias.asname or alias.name] = f"{node.module}.{alias.name}"
+        elif (
+            isinstance(node, ast.ImportFrom)
+            and node.level == 0
+            and node.module in {"subprocess", "builtins"}
+        ):
+            for alias in node.names:
+                names[alias.asname or alias.name] = f"{node.module}.{alias.name}"
     return names
 
 
@@ -32,12 +35,19 @@ def classify_call(call: ast.Call, names: dict[str, str]) -> str | None:
         qualified = f"{names.get(target.value.id, '')}.{target.attr}"
     else:
         return None
+
     if qualified in DYNAMIC:
         return DYNAMIC[qualified]
-    if qualified.startswith("subprocess.") and qualified.split(".", 1)[1] in SUBPROCESS:
-        if any(kw.arg == "shell" and isinstance(kw.value, ast.Constant) and kw.value.value is True
-               for kw in call.keywords):
-            return "Use of subprocess with shell=True"
+
+    if (
+        qualified.startswith("subprocess.")
+        and qualified.split(".", 1)[1] in SUBPROCESS
+        and any(
+            kw.arg == "shell" and isinstance(kw.value, ast.Constant) and kw.value.value is True
+            for kw in call.keywords
+        )
+    ):
+        return "Use of subprocess with shell=True"
     return None
 
 
@@ -48,8 +58,11 @@ class SastScanner:
     def scan(self, diff: str) -> ScanResult:
         counts: Counter[str] = Counter()
         skipped = 0
-        changes = (change for change in file_changes(diff)
-                   if change.path.endswith(".py") and change.added_lines)
+        changes = (
+            change
+            for change in file_changes(diff)
+            if change.path.endswith(".py") and change.added_lines
+        )
         for change in islice(changes, MAX_FILES):
             source = change.read(self.read_file)
             if source is None:
@@ -60,6 +73,7 @@ class SastScanner:
             except (SyntaxError, ValueError, RecursionError):
                 skipped += 1
                 continue
+
             names = import_names(tree)
             for call in ast.walk(tree):
                 if not isinstance(call, ast.Call):
@@ -69,10 +83,14 @@ class SastScanner:
                     label = classify_call(call, names)
                     if label is not None:
                         counts[label] += 1
+
         notes = []
         if skipped:
             notes.append(f"{skipped} Python file(s) could not be read or parsed")
         if next(changes, None) is not None:
             notes.append(f"Python scan limited to {MAX_FILES} files")
-        return ScanResult("SAST", tuple(Finding(label, count) for label, count in counts.items()),
-                          tuple(notes))
+        return ScanResult(
+            "SAST",
+            tuple(Finding(label, count) for label, count in counts.items()),
+            tuple(notes),
+        )

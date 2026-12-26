@@ -16,20 +16,32 @@ from pr_guard.webhook import create_app
 class WebhookLoggingTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         directory = self.enterContext(tempfile.TemporaryDirectory())
-        self.enterContext(patch.dict(os.environ, {
-            "GITHUB_WEBHOOK_SECRET": "synthetic-test-secret",
-            "PR_GUARD_DB": str(Path(directory) / "test.sqlite3"),
-        }))
-        logger = logging.Logger("pr_guard.webhook")
+        self.enterContext(
+            patch.dict(
+                os.environ,
+                {
+                    "GITHUB_WEBHOOK_SECRET": "synthetic-test-secret",
+                    "PR_GUARD_DB": str(Path(directory) / "test.sqlite3"),
+                },
+            )
+        )
+        # Use a fresh logger so create_app() cannot change shared handlers.
+        logger = logging.Logger("pr_guard.webhook")  # noqa: LOG001
         self.enterContext(patch("pr_guard.webhook.LOG", logger))
         self.output = io.StringIO()
         with redirect_stderr(self.output):
             self.app = create_app()
 
     async def request(self, method, path):
-        client = ApplicationCommunicator(self.app, {
-            "type": "http", "method": method, "path": path, "headers": [],
-        })
+        client = ApplicationCommunicator(
+            self.app,
+            {
+                "type": "http",
+                "method": method,
+                "path": path,
+                "headers": [],
+            },
+        )
         await client.send_input({"type": "http.request", "body": b""})
         start = await client.receive_output()
         await client.receive_output()

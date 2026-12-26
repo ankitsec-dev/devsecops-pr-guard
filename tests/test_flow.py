@@ -26,7 +26,8 @@ DELIVERY = "1b2c60b3-9807-4898-a5ce-1da5b0817bfe"
 BASE = "a" * 40
 HEAD = "b" * 40
 EVENT = {
-    "action": "synchronize", "number": 8,
+    "action": "synchronize",
+    "number": 8,
     "repository": {"id": 17, "full_name": "example/project"},
     "installation": {"id": 25},
     "pull_request": {"head": {"sha": HEAD}, "base": {"sha": BASE}},
@@ -64,14 +65,22 @@ class WebhookTests(QueueFixture, unittest.IsolatedAsyncioTestCase):
         body = json.dumps(event).encode()
         if signature is None:
             signature = b"sha256=" + hmac.digest(SECRET, body, "sha256").hex().encode()
-        communicator = ApplicationCommunicator(Webhook(SECRET, self.queue), {
-            "type": "http", "method": "POST", "path": "/webhooks/github",
-            "headers": [
-                (b"x-hub-signature-256", signature), (b"x-github-event", name),
-                (b"x-github-delivery", DELIVERY.encode()),
-            ],
-        })
-        await communicator.send_input({"type": "http.request", "body": body[:50], "more_body": True})
+        communicator = ApplicationCommunicator(
+            Webhook(SECRET, self.queue),
+            {
+                "type": "http",
+                "method": "POST",
+                "path": "/webhooks/github",
+                "headers": [
+                    (b"x-hub-signature-256", signature),
+                    (b"x-github-event", name),
+                    (b"x-github-delivery", DELIVERY.encode()),
+                ],
+            },
+        )
+        await communicator.send_input(
+            {"type": "http.request", "body": body[:50], "more_body": True}
+        )
         await communicator.send_input({"type": "http.request", "body": body[50:]})
         start = await communicator.receive_output()
         response = await communicator.receive_output()
@@ -79,9 +88,15 @@ class WebhookTests(QueueFixture, unittest.IsolatedAsyncioTestCase):
         return start["status"], json.loads(response["body"]) if response["body"] else None
 
     async def health_request(self, method):
-        communicator = ApplicationCommunicator(Webhook(SECRET, self.queue), {
-            "type": "http", "method": method, "path": "/healthz", "headers": [],
-        })
+        communicator = ApplicationCommunicator(
+            Webhook(SECRET, self.queue),
+            {
+                "type": "http",
+                "method": method,
+                "path": "/healthz",
+                "headers": [],
+            },
+        )
         await communicator.send_input({"type": "http.request", "body": b""})
         start = await communicator.receive_output()
         response = await communicator.receive_output()
@@ -127,9 +142,9 @@ def response(status, payload, headers=None):
     mock.status_code = status
     mock.headers = headers or {}
     mock.links = {}
-    mock.iter_content.return_value = iter([
-        payload.encode() if isinstance(payload, str) else json.dumps(payload).encode()
-    ])
+    mock.iter_content.return_value = iter(
+        [payload.encode() if isinstance(payload, str) else json.dumps(payload).encode()]
+    )
     return nullcontext(mock)
 
 
@@ -142,9 +157,12 @@ class WorkerTests(QueueFixture, unittest.TestCase):
         self.osv_session.request.return_value = response(200, {"results": [{}]})
         self.credentials = Mock(bot_login="security-guard[bot]")
         self.credentials.app_jwt.return_value = "synthetic-jwt"
-        self.worker = Worker(self.queue, self.credentials, self.session, OsvClient(self.osv_session))
+        self.worker = Worker(
+            self.queue, self.credentials, self.session, OsvClient(self.osv_session)
+        )
         self.current = {
-            "state": "open", "head": {"sha": HEAD},
+            "state": "open",
+            "head": {"sha": HEAD},
             "base": {"sha": BASE, "repo": {"id": 17}},
         }
 
@@ -154,10 +172,14 @@ class WorkerTests(QueueFixture, unittest.TestCase):
             response(200, {"aliases": ["CVE-2099-1234"]}),
         ]
         self.session.request.side_effect = [
-            response(201, {"token": "synthetic-token"}), response(200, self.current),
+            response(201, {"token": "synthetic-token"}),
+            response(200, self.current),
             response(200, [{"user": {"login": "contributor", "type": "User"}, "body": JOB.marker}]),
-            response(200, DIFF), response(200, REQUIREMENTS_SOURCE), response(200, PY_SOURCE),
-            response(200, self.current), response(201, {}),
+            response(200, DIFF),
+            response(200, REQUIREMENTS_SOURCE),
+            response(200, PY_SOURCE),
+            response(200, self.current),
+            response(201, {}),
         ]
         self.assertTrue(self.worker.run_once())
         self.assertEqual(self.queue.status(), {"done": 1})
@@ -170,15 +192,28 @@ class WorkerTests(QueueFixture, unittest.TestCase):
         self.assertTrue(contents.args[1].endswith(f"/contents/requirements.txt?ref={HEAD}"))
         osv = self.osv_session.request.call_args_list[0]
         self.assertEqual(osv.args, ("POST", "https://api.osv.dev/v1/querybatch"))
-        self.assertEqual(osv.kwargs["json"], {"queries": [
-            {"package": {"ecosystem": "PyPI", "name": "package"}, "version": "2"},
-        ]})
+        self.assertEqual(
+            osv.kwargs["json"],
+            {
+                "queries": [
+                    {"package": {"ecosystem": "PyPI", "name": "package"}, "version": "2"},
+                ]
+            },
+        )
         post = self.session.request.call_args
-        self.assertEqual(post.args, (
-            "POST", "https://api.github.com/repos/example/project/issues/8/comments",
-        ))
+        self.assertEqual(
+            post.args,
+            (
+                "POST",
+                "https://api.github.com/repos/example/project/issues/8/comments",
+            ),
+        )
         comment = post.kwargs["json"]["body"]
-        for finding in ("Potential hardcoded password (1)", "CVE-2099-1234 (1)", "Use of eval() (1)"):
+        for finding in (
+            "Potential hardcoded password (1)",
+            "CVE-2099-1234 (1)",
+            "Use of eval() (1)",
+        ):
             self.assertIn(finding, comment)
         self.assertNotIn("synthetic-value", comment)
         self.assertNotIn("removed-example", comment)
@@ -186,9 +221,17 @@ class WorkerTests(QueueFixture, unittest.TestCase):
 
     def test_already_posted_bot_comment_prevents_repost(self):
         self.session.request.side_effect = [
-            response(201, {"token": "synthetic-token"}), response(200, self.current),
-            response(200, [{"user": {"login": "security-guard[bot]", "type": "Bot"},
-                            "body": JOB.marker + "\nsummary"}]),
+            response(201, {"token": "synthetic-token"}),
+            response(200, self.current),
+            response(
+                200,
+                [
+                    {
+                        "user": {"login": "security-guard[bot]", "type": "Bot"},
+                        "body": JOB.marker + "\nsummary",
+                    }
+                ],
+            ),
         ]
         self.worker.run_once()
         self.assertEqual(self.session.request.call_count, 3)
@@ -196,9 +239,13 @@ class WorkerTests(QueueFixture, unittest.TestCase):
 
     def test_interrupted_post_can_retry_after_ambiguous_response(self):
         self.session.request.side_effect = [
-            response(201, {"token": "synthetic-token"}), response(200, self.current),
-            response(200, []), response(200, DIFF), response(200, REQUIREMENTS_SOURCE),
-            response(200, PY_SOURCE), response(200, self.current),
+            response(201, {"token": "synthetic-token"}),
+            response(200, self.current),
+            response(200, []),
+            response(200, DIFF),
+            response(200, REQUIREMENTS_SOURCE),
+            response(200, PY_SOURCE),
+            response(200, self.current),
             requests.ConnectionError("post response was lost"),
         ]
         with self.assertLogs("pr_guard.worker", level="WARNING"):
@@ -207,9 +254,12 @@ class WorkerTests(QueueFixture, unittest.TestCase):
         self.assertIsNone(self.queue.next_ready())
         with patch("pr_guard.queue.time.time", return_value=10**10):
             self.session.request.side_effect = [
-                response(201, {"token": "synthetic-token"}), response(200, self.current),
-                response(200, [{"user": {"login": "security-guard[bot]", "type": "Bot"},
-                                "body": JOB.marker}]),
+                response(201, {"token": "synthetic-token"}),
+                response(200, self.current),
+                response(
+                    200,
+                    [{"user": {"login": "security-guard[bot]", "type": "Bot"}, "body": JOB.marker}],
+                ),
             ]
             self.worker.run_once()
         self.assertEqual(self.queue.status(), {"done": 1})
@@ -226,9 +276,8 @@ class WorkerTests(QueueFixture, unittest.TestCase):
     def test_only_one_worker_can_hold_lock_without_blocking_ingestion(self):
         with self.queue.worker_lock():
             self.assertFalse(self.queue.enqueue(JOB))
-            with self.assertRaises(sqlite3.OperationalError):
-                with self.queue.worker_lock():
-                    self.fail("unexpected second worker")
+            with self.assertRaises(sqlite3.OperationalError), self.queue.worker_lock():
+                self.fail("unexpected second worker")
 
     def test_rate_limit_is_retryable(self):
         self.session.request.side_effect = [response(429, {}, {"Retry-After": "120"})]
@@ -240,8 +289,12 @@ class WorkerTests(QueueFixture, unittest.TestCase):
 
     def test_large_diff_produces_skipped_comment(self):
         self.session.request.side_effect = [
-            response(201, {"token": "synthetic-token"}), response(200, self.current),
-            response(200, []), response(200, DIFF), response(200, self.current), response(201, {}),
+            response(201, {"token": "synthetic-token"}),
+            response(200, self.current),
+            response(200, []),
+            response(200, DIFF),
+            response(200, self.current),
+            response(201, {}),
         ]
         with patch("pr_guard.github.DIFF_LIMIT", 20):
             self.worker.run_once()

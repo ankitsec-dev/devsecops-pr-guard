@@ -25,18 +25,22 @@ def summary_payload(job: ScanJob, results: tuple[ScanResult, ...] | None) -> dic
     if results is None:
         lines.append("**Scan skipped.** The PR diff was unavailable or exceeded the scan limit.")
     else:
-        lines.extend([
-            "Advisory checks for changes in this pull request.",
-            "",
-            "| Check | Result |",
-            "| --- | --- |",
-        ])
+        lines.extend(
+            [
+                "Advisory checks for changes in this pull request.",
+                "",
+                "| Check | Result |",
+                "| --- | --- |",
+            ]
+        )
         for result in results:
             findings = ", ".join(
                 f"{finding.label} ({finding.matches})" for finding in result.findings
             )
             summary = ([findings] if findings else []) + list(result.notes)
-            lines.append(f"| {result.scanner} | {' · '.join(summary) or 'No findings in scanned scope'} |")
+            lines.append(
+                f"| {result.scanner} | {' · '.join(summary) or 'No findings in scanned scope'} |"
+            )
     return {"body": "\n".join(lines)}
 
 

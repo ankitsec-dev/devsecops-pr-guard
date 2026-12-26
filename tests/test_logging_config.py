@@ -2,7 +2,7 @@ import json
 import logging
 import sys
 import unittest
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from pr_guard.logging_config import JsonFormatter
 
@@ -26,17 +26,20 @@ class JsonFormatterTests(unittest.TestCase):
 
         entry = json.loads(JsonFormatter().format(record))
         timestamp = datetime.fromisoformat(entry.pop("timestamp"))
-        self.assertEqual(timestamp.tzinfo, timezone.utc)
+        self.assertEqual(timestamp.tzinfo, UTC)
         self.assertAlmostEqual(timestamp.timestamp(), record.created, delta=0.001)
-        self.assertEqual(entry, {
-            "level": "WARNING",
-            "logger": "pr_guard.worker",
-            "event": "scan_retry",
-            "delivery": "test-delivery",
-            "attempt": 2,
-            "retry_in_seconds": 60,
-            "reason": "github_rate_limit",
-        })
+        self.assertEqual(
+            entry,
+            {
+                "level": "WARNING",
+                "logger": "pr_guard.worker",
+                "event": "scan_retry",
+                "delivery": "test-delivery",
+                "attempt": 2,
+                "retry_in_seconds": 60,
+                "reason": "github_rate_limit",
+            },
+        )
 
     def test_excludes_message_exception_details_and_unapproved_fields(self):
         secret = "synthetic-secret-for-test-only"
@@ -61,10 +64,16 @@ class JsonFormatterTests(unittest.TestCase):
         self.assertNotIn(secret, output)
         entry = json.loads(output)
         self.assertEqual(entry["exception_type"], "ValueError")
-        self.assertEqual(set(entry), {
-            "timestamp", "level", "logger", "event", "exception_type",
-        })
-
+        self.assertEqual(
+            set(entry),
+            {
+                "timestamp",
+                "level",
+                "logger",
+                "event",
+                "exception_type",
+            },
+        )
 
     def test_worker_emits_one_json_line(self):
         import io
@@ -73,17 +82,22 @@ class JsonFormatterTests(unittest.TestCase):
 
         from pr_guard.worker import configure_logging
 
-        logger = logging.Logger("pr_guard.worker")
+        # Use a fresh logger so configure_logging() cannot change shared handlers.
+        logger = logging.Logger("pr_guard.worker")  # noqa: LOG001
         output = io.StringIO()
         with patch("pr_guard.worker.LOG", logger), redirect_stderr(output):
             configure_logging()
-            logger.warning("Synthetic message: %s", "test-secret", extra={
-                "event": "scan_retry",
-                "delivery": "test-delivery",
-                "attempt": 2,
-                "retry_in_seconds": 60,
-                "reason": "github_rate_limit",
-            })
+            logger.warning(
+                "Synthetic message: %s",
+                "test-secret",
+                extra={
+                    "event": "scan_retry",
+                    "delivery": "test-delivery",
+                    "attempt": 2,
+                    "retry_in_seconds": 60,
+                    "reason": "github_rate_limit",
+                },
+            )
 
         lines = output.getvalue().splitlines()
         self.assertEqual(len(lines), 1)

@@ -9,14 +9,33 @@ from ..models import Finding, ScanResult
 from .diff import MAX_FILES, FileReader, file_changes
 from .osv import OsvClient, Package
 
-SUPPORTED = frozenset({
-    "pyproject.toml", "poetry.lock", "uv.lock", "Pipfile.lock", "package.json",
-    "package-lock.json", "npm-shrinkwrap.json", "Cargo.lock",
-})
-UNSUPPORTED = frozenset({
-    "Pipfile", "pnpm-lock.yaml", "yarn.lock", "go.mod", "go.sum", "Cargo.toml",
-    "pom.xml", "Gemfile", "Gemfile.lock", "composer.json", "composer.lock",
-})
+SUPPORTED = frozenset(
+    {
+        "pyproject.toml",
+        "poetry.lock",
+        "uv.lock",
+        "Pipfile.lock",
+        "package.json",
+        "package-lock.json",
+        "npm-shrinkwrap.json",
+        "Cargo.lock",
+    }
+)
+UNSUPPORTED = frozenset(
+    {
+        "Pipfile",
+        "pnpm-lock.yaml",
+        "yarn.lock",
+        "go.mod",
+        "go.sum",
+        "Cargo.toml",
+        "pom.xml",
+        "Gemfile",
+        "Gemfile.lock",
+        "composer.json",
+        "composer.lock",
+    }
+)
 REQUIREMENTS = re.compile(r"requirements[^/]*\.txt", re.IGNORECASE)
 NAME = re.compile(r"(?:@[A-Za-z0-9_.-]+/)?[A-Za-z0-9_][A-Za-z0-9_.-]{0,210}")
 PYTHON_PIN = re.compile(
@@ -40,7 +59,9 @@ def parse_packages(filename: str, source: str) -> tuple[set[Package], bool]:
             skipped = True
             return
         if ecosystem == "PyPI":
-            if "@" in name or not re.fullmatch(r"v?[0-9][A-Za-z0-9.!+_-]{0,79}", version, re.I):
+            if "@" in name or not re.fullmatch(
+                r"v?[0-9][A-Za-z0-9.!+_-]{0,79}", version, re.IGNORECASE
+            ):
                 skipped = True
                 return
             name = re.sub(r"[-_.]+", "-", name).lower()
@@ -57,9 +78,14 @@ def parse_packages(filename: str, source: str) -> tuple[set[Package], bool]:
             match = PYTHON_PIN.match(requirement)
             if match:
                 add("PyPI", match[1], match[2])
-            elif requirement.strip() and not requirement.lstrip().startswith((
-                "#", "--index-url", "--extra-index-url", "--trusted-host",
-            )):
+            elif requirement.strip() and not requirement.lstrip().startswith(
+                (
+                    "#",
+                    "--index-url",
+                    "--extra-index-url",
+                    "--trusted-host",
+                )
+            ):
                 skipped = True
 
     if REQUIREMENTS.fullmatch(filename):
@@ -76,18 +102,27 @@ def parse_packages(filename: str, source: str) -> tuple[set[Package], bool]:
         else:
             for entry in data["package"]:
                 if filename == "Cargo.lock":
-                    if not entry.get("source", "").startswith((
-                        "registry+https://github.com/rust-lang/crates.io-index",
-                        "sparse+https://index.crates.io/",
-                    )):
+                    if not entry.get("source", "").startswith(
+                        (
+                            "registry+https://github.com/rust-lang/crates.io-index",
+                            "sparse+https://index.crates.io/",
+                        )
+                    ):
                         skipped = True
                         continue
                     add("crates.io", entry.get("name"), entry.get("version"))
-                elif filename == "uv.lock" and "registry" not in entry.get("source", {}):
-                    skipped = True
-                elif filename == "poetry.lock" and entry.get("source", {}).get("type") in {
-                    "git", "url", "file", "directory",
-                }:
+                elif (
+                    filename == "uv.lock"
+                    and "registry" not in entry.get("source", {})
+                    or filename == "poetry.lock"
+                    and entry.get("source", {}).get("type")
+                    in {
+                        "git",
+                        "url",
+                        "file",
+                        "directory",
+                    }
+                ):
                     skipped = True
                 else:
                     add("PyPI", entry.get("name"), entry.get("version"))
@@ -98,7 +133,12 @@ def parse_packages(filename: str, source: str) -> tuple[set[Package], bool]:
                 version = entry.get("version", "")
                 add("PyPI", name, version[2:] if version.startswith("==") else "")
         elif filename == "package.json":
-            for section in ("dependencies", "devDependencies", "optionalDependencies", "peerDependencies"):
+            for section in (
+                "dependencies",
+                "devDependencies",
+                "optionalDependencies",
+                "peerDependencies",
+            ):
                 for name, version in data.get(section, {}).items():
                     add("npm", name, version)
         elif "packages" in data:
@@ -125,8 +165,11 @@ class DependencyScanner:
         notes = []
         unresolved = skipped = 0
         changed = ((change.path.rsplit("/", 1)[-1], change) for change in file_changes(diff))
-        manifests = ((name, change) for name, change in changed
-                     if name in SUPPORTED or name in UNSUPPORTED or REQUIREMENTS.fullmatch(name))
+        manifests = (
+            (name, change)
+            for name, change in changed
+            if name in SUPPORTED or name in UNSUPPORTED or REQUIREMENTS.fullmatch(name)
+        )
         for name, change in islice(manifests, MAX_FILES):
             if name in UNSUPPORTED or (source := change.read(self.read_file)) is None:
                 skipped += 1
@@ -143,7 +186,9 @@ class DependencyScanner:
         if skipped:
             notes.append(f"{skipped} dependency file(s) unsupported, unreadable, or invalid")
         if unresolved:
-            notes.append(f"{unresolved} dependency file(s) contain entries without supported exact versions")
+            notes.append(
+                f"{unresolved} dependency file(s) contain entries without supported exact versions"
+            )
         if not packages:
             return ScanResult("Dependency triage", notes=tuple(notes))
         if len(packages) > MAX_PACKAGES:
@@ -165,6 +210,8 @@ class DependencyScanner:
             notes.append("Some OSV advisories could not be checked for CVE aliases")
         if len(advisories) > MAX_FINDINGS:
             notes.append(f"Showing {MAX_FINDINGS} of {len(advisories)} OSV advisories")
-        findings = tuple(Finding(identifier, len(advisories[identifier]))
-                         for identifier in sorted(advisories)[:MAX_FINDINGS])
+        findings = tuple(
+            Finding(identifier, len(advisories[identifier]))
+            for identifier in sorted(advisories)[:MAX_FINDINGS]
+        )
         return ScanResult("Dependency triage", findings, tuple(notes))

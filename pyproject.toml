@@ -14,10 +14,18 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-test = ["asgiref>=3.8,<4"]
+test = [
+    "asgiref>=3.8,<4",
+    "pytest>=9,<10",
+    "ruff>=0.11,<1",
+]
 
 [project.scripts]
 pr-guard-worker = "pr_guard.worker:main"
 
 [tool.setuptools.packages.find]
 include = ["pr_guard*"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
