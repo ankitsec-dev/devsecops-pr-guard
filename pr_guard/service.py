@@ -13,6 +13,7 @@ class PullRequestClient(Protocol):
     def fetch_diff(self, job: ScanJob) -> str: ...
     def post_summary(self, job: ScanJob, payload: dict[str, str]) -> None: ...
 
+
 def check_conclusion(results: tuple[ScanResult, ...] | None) -> str:
     """Choose the GitHub Check Run conclusion for a completed scan."""
     if not results:
