@@ -43,6 +43,11 @@ class ScanJob:
         )
 
     @property
+    def check_external_id(self) -> str:
+        """Identify the same PR revision across webhook deliveries and retries."""
+        return f"seclock:v1:{self.repository_id}:{self.number}:{self.base}:{self.head}"
+
+    @property
     def marker(self) -> str:
         return f"<!-- pr-security-guard:v2:{self.base}:{self.head} -->"
 

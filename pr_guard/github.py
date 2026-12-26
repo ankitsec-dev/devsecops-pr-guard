@@ -205,6 +205,41 @@ class GitHubClient:
                 return False
         raise GitHubError("github_comment_page_limit")
 
+    def find_check_run(self, job: ScanJob) -> int | None:
+        """Find this app's Check Run for the exact PR revision."""
+        token = self._installation_token(job)
+        path = f"/repos/{job.repository}/commits/{job.head}/check-runs"
+
+        for page in range(1, 101):
+            query = urlencode(
+                {"check_name": "SecLock", "filter": "all", "per_page": 100, "page": page}
+            )
+            body, more = self._request("GET", f"{path}?{query}", token)
+            document = json.loads(body)
+            if not isinstance(document, dict) or not isinstance(document.get("check_runs"), list):
+                raise GitHubError("github_invalid_check_runs")
+
+            for run in document["check_runs"]:
+                if not isinstance(run, dict):
+                    raise GitHubError("github_invalid_check_run")
+                app = run.get("app") or {}
+                if (
+                    isinstance(app, dict)
+                    and str(app.get("id")) == self.credentials.app_id
+                    and run.get("name") == "SecLock"
+                    and run.get("head_sha") == job.head
+                    and run.get("external_id") == job.check_external_id
+                ):
+                    run_id = run.get("id")
+                    if type(run_id) is not int or run_id <= 0:
+                        raise GitHubError("github_invalid_check_run_id")
+                    return run_id
+
+            if not more:
+                return None
+
+        raise GitHubError("github_check_run_page_limit")
+
     def fetch_diff(self, job: ScanJob) -> str:
         body, _ = self._request(
             "GET",
