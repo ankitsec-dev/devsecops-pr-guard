@@ -167,7 +167,11 @@ class GitHubClient:
                 expected=201,
                 payload={
                     "repository_ids": [job.repository_id],
-                    "permissions": {"pull_requests": "write", "contents": "read"},
+                    "permissions": {
+                        "pull_requests": "write",
+                        "contents": "read",
+                        "checks": "write",
+                    },
                 },
             )
             token = json.loads(body)["token"]
@@ -239,6 +243,37 @@ class GitHubClient:
                 return None
 
         raise GitHubError("github_check_run_page_limit")
+
+    def create_check_run(self, job: ScanJob, conclusion: str, summary: str) -> None:
+        """Publish a completed SecLock check for the PR head commit."""
+        titles = {
+            "success": "No findings in scanned scope",
+            "failure": "Security findings detected",
+            "neutral": "Scan skipped or coverage incomplete",
+        }
+        if conclusion not in titles:
+            raise ValueError("Invalid SecLock check conclusion")
+        if not summary.strip() or len(summary) > 65535:
+            raise ValueError("Check summary must contain 1 to 65535 characters")
+
+        self._request(
+            "POST",
+            f"/repos/{job.repository}/check-runs",
+            self._installation_token(job),
+            payload={
+                "name": "SecLock",
+                "head_sha": job.head,
+                "external_id": job.check_external_id,
+                "status": "completed",
+                "conclusion": conclusion,
+                "output": {
+                    "title": titles[conclusion],
+                    "summary": summary,
+                },
+            },
+            expected=201,
+            read=False,
+        )
 
     def fetch_diff(self, job: ScanJob) -> str:
         body, _ = self._request(

@@ -10,8 +10,10 @@ class DiffUnavailable(Exception):
 class PullRequestClient(Protocol):
     def is_current(self, job: ScanJob) -> bool: ...
     def has_summary(self, job: ScanJob) -> bool: ...
+    def find_check_run(self, job: ScanJob) -> int | None: ...
     def fetch_diff(self, job: ScanJob) -> str: ...
     def post_summary(self, job: ScanJob, payload: dict[str, str]) -> None: ...
+    def create_check_run(self, job: ScanJob, conclusion: str, summary: str) -> None: ...
 
 
 def check_conclusion(results: tuple[ScanResult, ...] | None) -> str:
@@ -35,6 +37,8 @@ def summary_payload(job: ScanJob, results: tuple[ScanResult, ...] | None) -> dic
     ]
     if results is None:
         lines.append("**Scan skipped.** The PR diff was unavailable or exceeded the scan limit.")
+    elif not results:
+        lines.append("**Scan incomplete.** No scanners returned results.")
     else:
         lines.extend(
             [
@@ -63,15 +67,33 @@ class ScanService:
     def run(self, job: ScanJob) -> str:
         if not self.client.is_current(job):
             return "superseded"
-        if self.client.has_summary(job):
+
+        has_comment = self.client.has_summary(job)
+        check_id = self.client.find_check_run(job)
+        if has_comment and check_id is not None:
             return "already_posted"
+
         try:
             diff = self.client.fetch_diff(job)
         except DiffUnavailable:
             results = None
         else:
             results = tuple(scanner.scan(diff) for scanner in self.scanners)
+
         if not self.client.is_current(job):
             return "superseded"
-        self.client.post_summary(job, summary_payload(job, results))
+
+        payload = summary_payload(job, results)
+        if not has_comment:
+            self.client.post_summary(job, payload)
+
+        if check_id is None:
+            # The PR may have changed while GitHub was accepting the comment.
+            if not has_comment and not self.client.is_current(job):
+                return "superseded"
+
+            # Keep the hidden deduplication marker exclusive to the PR comment.
+            summary = payload["body"].removeprefix(job.marker + "\n")
+            self.client.create_check_run(job, check_conclusion(results), summary)
+
         return "skipped_diff" if results is None else "posted"

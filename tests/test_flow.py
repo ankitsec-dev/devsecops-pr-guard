@@ -155,7 +155,7 @@ class WorkerTests(QueueFixture, unittest.TestCase):
         self.session = Mock(spec=requests.Session)
         self.osv_session = Mock(spec=requests.Session)
         self.osv_session.request.return_value = response(200, {"results": [{}]})
-        self.credentials = Mock(bot_login="security-guard[bot]")
+        self.credentials = Mock(app_id="12345", bot_login="security-guard[bot]")
         self.credentials.app_jwt.return_value = "synthetic-jwt"
         self.worker = Worker(
             self.queue, self.credentials, self.session, OsvClient(self.osv_session)
@@ -166,6 +166,34 @@ class WorkerTests(QueueFixture, unittest.TestCase):
             "base": {"sha": BASE, "repo": {"id": 17}},
         }
 
+        self.check = {
+            "id": 101,
+            "app": {"id": 12345},
+            "name": "SecLock",
+            "head_sha": JOB.head,
+            "external_id": JOB.check_external_id,
+            "status": "completed",
+            "conclusion": "failure",
+        }
+
+    def existing_reports(self):
+        return [
+            response(201, {"token": "synthetic-token"}),
+            response(200, self.current),
+            response(
+                200,
+                [{"user": {"login": "security-guard[bot]", "type": "Bot"}, "body": JOB.marker}],
+            ),
+            response(200, {"check_runs": [self.check]}),
+        ]
+
+    def report_posts(self):
+        return [
+            call.args[1]
+            for call in self.session.request.call_args_list
+            if call.args[0] == "POST" and "/repos/" in call.args[1]
+        ]
+
     def test_signed_job_scans_and_posts_redacted_summary(self):
         self.osv_session.request.side_effect = [
             response(200, {"results": [{"vulns": [{"id": "GHSA-test-demo-case"}]}]}),
@@ -175,9 +203,12 @@ class WorkerTests(QueueFixture, unittest.TestCase):
             response(201, {"token": "synthetic-token"}),
             response(200, self.current),
             response(200, [{"user": {"login": "contributor", "type": "User"}, "body": JOB.marker}]),
+            response(200, {"check_runs": []}),
             response(200, DIFF),
             response(200, REQUIREMENTS_SOURCE),
             response(200, PY_SOURCE),
+            response(200, self.current),
+            response(201, {}),
             response(200, self.current),
             response(201, {}),
         ]
@@ -185,10 +216,19 @@ class WorkerTests(QueueFixture, unittest.TestCase):
         self.assertEqual(self.queue.status(), {"done": 1})
         mint = self.session.request.call_args_list[0]
         self.assertEqual(mint.kwargs["json"]["repository_ids"], [17])
-        self.assertEqual(mint.kwargs["json"]["permissions"]["contents"], "read")
-        diff = self.session.request.call_args_list[3]
+
+        self.assertEqual(
+            mint.kwargs["json"]["permissions"],
+            {
+                "pull_requests": "write",
+                "contents": "read",
+                "checks": "write",
+            },
+        )
+
+        diff = self.session.request.call_args_list[4]
         self.assertEqual(diff.kwargs["headers"]["Accept"], "application/vnd.github.diff")
-        contents = self.session.request.call_args_list[4]
+        contents = self.session.request.call_args_list[5]
         self.assertTrue(contents.args[1].endswith(f"/contents/requirements.txt?ref={HEAD}"))
         osv = self.osv_session.request.call_args_list[0]
         self.assertEqual(osv.args, ("POST", "https://api.osv.dev/v1/querybatch"))
@@ -200,14 +240,14 @@ class WorkerTests(QueueFixture, unittest.TestCase):
                 ]
             },
         )
-        post = self.session.request.call_args
-        self.assertEqual(
-            post.args,
-            (
-                "POST",
-                "https://api.github.com/repos/example/project/issues/8/comments",
-            ),
-        )
+        comment_url = "https://api.github.com/repos/example/project/issues/8/comments"
+        comment_posts = [
+            call
+            for call in self.session.request.call_args_list
+            if call.args == ("POST", comment_url)
+        ]
+        self.assertEqual(len(comment_posts), 1)
+        post = comment_posts[0]
         comment = post.kwargs["json"]["body"]
         for finding in (
             "Potential hardcoded password (1)",
@@ -219,51 +259,87 @@ class WorkerTests(QueueFixture, unittest.TestCase):
         self.assertNotIn("removed-example", comment)
         self.assertNotIn("eval(expression)", comment)
 
-    def test_already_posted_bot_comment_prevents_repost(self):
-        self.session.request.side_effect = [
-            response(201, {"token": "synthetic-token"}),
-            response(200, self.current),
-            response(
-                200,
-                [
-                    {
-                        "user": {"login": "security-guard[bot]", "type": "Bot"},
-                        "body": JOB.marker + "\nsummary",
-                    }
-                ],
-            ),
-        ]
-        self.worker.run_once()
-        self.assertEqual(self.session.request.call_count, 3)
-        self.assertEqual(self.queue.status(), {"done": 1})
+        check = self.session.request.call_args
+        self.assertEqual(
+            check.args, ("POST", "https://api.github.com/repos/example/project/check-runs")
+        )
+        payload = check.kwargs["json"]
+        self.assertEqual(payload["conclusion"], "failure")
+        self.assertEqual(payload["external_id"], JOB.check_external_id)
+        self.assertEqual(payload["head_sha"], HEAD)
+        self.assertEqual(payload["output"]["summary"], comment.removeprefix(JOB.marker + "\n"))
+        self.assertNotIn(JOB.marker, payload["output"]["summary"])
 
-    def test_interrupted_post_can_retry_after_ambiguous_response(self):
+    def test_already_posted_bot_comment_prevents_repost(self):
+        self.session.request.side_effect = self.existing_reports()
+        self.worker.run_once()
+        self.assertEqual(self.session.request.call_count, 4)
+        self.assertEqual(self.queue.status(), {"done": 1})
+        self.assertEqual(self.report_posts(), [])
+        self.osv_session.request.assert_not_called()
+
+    def first_attempt(self, *writes):
         self.session.request.side_effect = [
             response(201, {"token": "synthetic-token"}),
             response(200, self.current),
             response(200, []),
+            response(200, {"check_runs": []}),
             response(200, DIFF),
             response(200, REQUIREMENTS_SOURCE),
             response(200, PY_SOURCE),
             response(200, self.current),
-            requests.ConnectionError("post response was lost"),
+            *writes,
         ]
         with self.assertLogs("pr_guard.worker", level="WARNING"):
             self.worker.run_once()
         self.assertEqual(self.queue.status(), {"pending": 1})
         self.assertIsNone(self.queue.next_ready())
+
+    def retry_job(self, responses):
+        self.session.request.side_effect = responses
         with patch("pr_guard.queue.time.time", return_value=10**10):
-            self.session.request.side_effect = [
-                response(201, {"token": "synthetic-token"}),
-                response(200, self.current),
-                response(
-                    200,
-                    [{"user": {"login": "security-guard[bot]", "type": "Bot"}, "body": JOB.marker}],
-                ),
-            ]
-            self.worker.run_once()
+            self.assertTrue(self.worker.run_once())
         self.assertEqual(self.queue.status(), {"done": 1})
-        self.assertEqual(self.session.request.call_count, 11)
+
+    def test_interrupted_post_can_retry_after_ambiguous_response(self):
+        self.first_attempt(requests.ConnectionError("post response was lost"))
+        self.assertEqual(len(self.report_posts()), 1)
+        self.retry_job(
+            [
+                *self.existing_reports()[:3],
+                response(200, {"check_runs": []}),
+                response(200, DIFF),
+                response(200, REQUIREMENTS_SOURCE),
+                response(200, PY_SOURCE),
+                response(200, self.current),
+                response(201, {}),
+            ]
+        )
+        self.assertEqual(
+            self.report_posts(),
+            [
+                "https://api.github.com/repos/example/project/issues/8/comments",
+                "https://api.github.com/repos/example/project/check-runs",
+            ],
+        )
+        self.assertEqual(self.session.request.call_args.kwargs["json"]["conclusion"], "failure")
+
+    def test_lost_check_response_does_not_duplicate_either_report(self):
+        self.first_attempt(
+            response(201, {}),
+            response(200, self.current),
+            requests.ConnectionError("check response was lost"),
+        )
+        self.assertEqual(
+            self.report_posts(),
+            [
+                "https://api.github.com/repos/example/project/issues/8/comments",
+                "https://api.github.com/repos/example/project/check-runs",
+            ],
+        )
+        self.retry_job(self.existing_reports())
+        self.assertEqual(len(self.report_posts()), 2)
+        self.assertEqual(self.osv_session.request.call_count, 1)
 
     def test_terminal_failure_can_be_requeued(self):
         self.session.request.side_effect = [response(403, {})]
@@ -292,18 +368,28 @@ class WorkerTests(QueueFixture, unittest.TestCase):
             response(201, {"token": "synthetic-token"}),
             response(200, self.current),
             response(200, []),
+            response(200, {"check_runs": []}),
             response(200, DIFF),
+            response(200, self.current),
+            response(201, {}),
             response(200, self.current),
             response(201, {}),
         ]
         with patch("pr_guard.github.DIFF_LIMIT", 20):
             self.worker.run_once()
-        self.assertIn("Scan skipped", self.session.request.call_args.kwargs["json"]["body"])
+        self.assertEqual(self.queue.status(), {"done": 1})
+        comment = self.session.request.call_args_list[6].kwargs["json"]["body"]
+        self.assertIn("Scan skipped", comment)
+        check = self.session.request.call_args.kwargs["json"]
+        self.assertEqual(check["conclusion"], "neutral")
+        self.assertIn("Scan skipped", check["output"]["summary"])
 
     def test_changed_revision_during_scan_suppresses_comment(self):
         client = Mock()
         client.is_current.side_effect = [True, False]
         client.has_summary.return_value = False
+        client.find_check_run.return_value = None
         client.fetch_diff.return_value = DIFF
         self.assertEqual(ScanService(client, SCANNERS).run(JOB), "superseded")
         client.post_summary.assert_not_called()
+        client.create_check_run.assert_not_called()
